@@ -423,6 +423,7 @@ public class UserInfoServiceImpl implements UserInfoService {
     @Override
     public PageResult<UserInfoDto> listUserByRange(UserListByRangeParam param) {
         Map<String, Object> paramMap = new HashMap<>();
+        // 1. 拼接参数
         if (DictionaryCodeEnum.PUBLISH_RANGE_INSTITUTE.getCode().equals(param.getReceiverRange())) {
             if (param.getReceiverIds() == null || param.getReceiverIds().isEmpty()) {
                 paramMap.put("instituteParentId", param.getReceiverInstituteId());
@@ -446,16 +447,20 @@ public class UserInfoServiceImpl implements UserInfoService {
         }  else {
             return PageResult.empty();
         }
+        // 2. 执行查询
+        PageList<UserInfoDto> userList;
         if (param.getAfterId() != null) {
-            // 游标模式：按用户ID排序，查询ID大于游标的前 pageSize 条；不使用 PageHelper（避免每批都统计总数）
-            int size = Math.min(param.getPageSize(), 1000);
+            // 游标模式：Mapper 只拼接游标条件（id > afterId）和 ORDER BY，分页语句由 PageHelper 统一生成；不统计总数
             paramMap.put("afterId", param.getAfterId());
-            paramMap.put("limit", size);
-            return PageResult.of(userInfoMapper.selectBySimple(paramMap));
+            int size = Math.max(1, Math.min(param.getPageSize(), 1000));
+            PageHelper.startCursor(size);
+            userList = (PageList<UserInfoDto>) userInfoMapper.selectBySimple(paramMap);
+        } else {
+            // 默认按常规分页查询
+            PageHelper.startPage(param.getPageNum(), param.getPageSize(), false);
+            userList = (PageList<UserInfoDto>) userInfoMapper.selectBySimple(paramMap);
         }
-        PageHelper.startPage(param.getPageNum(), param.getPageSize());
-        PageList<UserInfoDto>userList = (PageList<UserInfoDto>) userInfoMapper.selectBySimple(paramMap);
-        return PageResult.of(userList);
+        return PageResult.ofCursor(userList, UserInfoDto::getId);
     }
 
     @Override

@@ -60,6 +60,20 @@ public class UploadConfig implements Serializable {
      */
     private boolean md5Checked;
 
+    /**
+     * 分块临时文件所在的日期子目录（如 2026/1203）。
+     * 为空表示旧版扁平布局（临时文件直接放在临时目录根下），用于兼容升级前已经开始的上传
+     */
+    private String tempSubDir;
+
+    public String getTempSubDir() {
+        return tempSubDir;
+    }
+
+    public void setTempSubDir(String tempSubDir) {
+        this.tempSubDir = tempSubDir;
+    }
+
     public String getFileName() {
         return fileName;
     }

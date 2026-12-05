@@ -37,6 +37,8 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.time.DateTimeException;
+import java.time.LocalDate;
 import java.util.*;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -75,15 +77,15 @@ public class FileUploadServiceImpl implements FileUploadService {
 	private String dataDir;
 
 	/**
-	 * 本进程内已确认存在的目录。
-	 * 写文件前只在首次遇到某个目录时执行创建，避免每次写入都发起目录创建或检查的元数据请求。
-	 * 目录可能被清理任务或其他实例删除，因此写入失败（NoSuchFileException）时会移除缓存并重试。
-	 */
-	/**
 	 * 目录缓存的最大条数
 	 */
 	private static final int KNOWN_DIR_MAX = 10000;
 
+	/**
+	 * 本进程内已确认存在的目录（LRU，超过上限自动淘汰最久未使用的目录）。
+	 * 写文件前只在首次遇到某个目录时执行创建，避免每次写入都发起目录创建或检查的元数据请求。
+	 * 目录可能被清理任务或其他实例删除，因此写入失败（NoSuchFileException）时会移除缓存并重试。
+	 */
 	private final Map<Path, Boolean> knownDirs = Collections.synchronizedMap(new LinkedHashMap<Path, Boolean>(16, 0.75f, true) {
 		@Override
 		protected boolean removeEldestEntry(Map.Entry<Path, Boolean> eldest) {
@@ -105,7 +107,9 @@ public class FileUploadServiceImpl implements FileUploadService {
 		// 1. 计算分块信息
 		long partLen = chunkSize.toBytes();
 		long partTotal = (long)Math.ceil((double)param.getFileSize() / partLen);
-		List<Integer> list = this.checkTempFile(code, param.getFileSize(), partTotal);
+		// 分块临时文件放在当天的日期子目录下，清理时只需要扫描过期的日期目录
+		String tempSubDir = todayDir();
+		List<Integer> list = this.checkTempFile(code, tempSubDir, partTotal);
 		// 2. 将配置信息放入缓存
         String filePath = this.getFilePath(param.getFilePath(), param.getFileName());
         // 放入缓存
@@ -118,6 +122,7 @@ public class FileUploadServiceImpl implements FileUploadService {
 		config.setChunkSize(partLen);
 		config.setChunkTotal(partTotal);
 		config.setBusinessId(param.getBusinessId());
+		config.setTempSubDir(tempSubDir);
 		RedisUtil.put(PlatformCacheKey.DFS_UPLOAD_PREFIX + code, config, CACHE_TIMEOUT);
 		// 3. 返回信息
         UploadConfigDto dto = new UploadConfigDto();
@@ -140,8 +145,8 @@ public class FileUploadServiceImpl implements FileUploadService {
 			throw new ParamErrorException("chunkSize");
 		}
 		// 2. 临时文件校验
-		Path cfgFile = Path.of(String.format("%s/%s.cfg", this.tempDir, uploadCode));
-		Path tmpFile = Path.of(String.format("%s/%s.tmp", this.tempDir, uploadCode));
+		Path cfgFile = tempFile(config.getTempSubDir(), uploadCode, ".cfg");
+		Path tmpFile = tempFile(config.getTempSubDir(), uploadCode, ".tmp");
 		if (!Files.exists(tmpFile) || !Files.exists(cfgFile)) {
 			// 如果有文件不存在，说明是非法请求
 			throw new ForbiddenException();
@@ -189,7 +194,7 @@ public class FileUploadServiceImpl implements FileUploadService {
 			throw e;
 		}
 		// 4. 完成校验
-		List<Integer> list = this.getUnfinishedChunks(uploadCode, config.getChunkTotal());
+		List<Integer> list = this.getUnfinishedChunks(uploadCode, config.getTempSubDir(), config.getChunkTotal());
 		if (!list.isEmpty()) {
 			return list.get(0);
 		}
@@ -225,15 +230,15 @@ public class FileUploadServiceImpl implements FileUploadService {
             throw new UoquoException(PlatformReturnCode.FILE_UPLOAD_INVALID);
         }
         try {
-            checkTempFileMd5(uploadCode, config.getBusinessId(), config.getFileMd5(), config.isMd5Checked());
+            checkTempFileMd5(uploadCode, config.getTempSubDir(), config.getBusinessId(), config.getFileMd5(), config.isMd5Checked());
         } catch (Exception e) {
             log.error("bid[{}] code[{}] check md5[{}] failed: {}", config.getBusinessId(), uploadCode, config.getFileMd5(), e.getMessage());
             throw e;
         }
         // 2. 迁移临时文件到存储路径
         String dstFilePath = StringUtil.notNull(filePath) ? filePath : config.getFilePath();
-		Path cfgFile = Path.of(String.format("%s/%s.cfg", this.tempDir, uploadCode));
-		Path tmpFile = Path.of(String.format("%s/%s.tmp", this.tempDir, uploadCode));
+		Path cfgFile = tempFile(config.getTempSubDir(), uploadCode, ".cfg");
+		Path tmpFile = tempFile(config.getTempSubDir(), uploadCode, ".tmp");
         Path dstFile = this.resolveDataPath(dstFilePath);
 		try {
 			moveFile(tmpFile, dstFile);
@@ -467,16 +472,63 @@ public class FileUploadServiceImpl implements FileUploadService {
         // 目录可能被删除，清理前先丢弃目录缓存
         knownDirs.clear();
         long maxAge = 7 * 24 * 60 * 60 * 1000L;
-        Path tempDir = Path.of(this.tempDir);
-        if (!Files.isDirectory(tempDir)) {
+        Path root = Path.of(this.tempDir);
+        if (!Files.isDirectory(root)) {
             return;
         }
-        try (DirectoryStream<Path> files = Files.newDirectoryStream(tempDir)) {
-            for (Path file : files) {
-                clearTempFile(file, maxAge);
+        // 超过7天的日期目录才需要逐个检查，最近的日期目录整体跳过，避免每次清理都遍历全部临时文件
+        LocalDate expireBefore = LocalDate.now().minusDays(7);
+        try (DirectoryStream<Path> children = Files.newDirectoryStream(root)) {
+            for (Path child : children) {
+                if (isYearDir(child)) {
+                    clearExpiredDayDirs(child, expireBefore, maxAge);
+                } else {
+                    // 旧版扁平布局的临时文件，按修改时间逐个清理
+                    clearTempFile(child, maxAge);
+                }
             }
         } catch (IOException e) {
-            log.warn("遍历临时目录[{}]失败", tempDir, e);
+            log.warn("遍历临时目录[{}]失败", root, e);
+        }
+    }
+
+    /**
+     * 清理年目录下已过期的日期目录（yyyy/MMdd）。无法识别日期的目录按过期处理，逐个检查.
+     */
+    private void clearExpiredDayDirs(Path yearDir, LocalDate expireBefore, long maxAge) {
+        try (DirectoryStream<Path> days = Files.newDirectoryStream(yearDir)) {
+            for (Path day : days) {
+                LocalDate date = parseDayDir(yearDir, day);
+                if (date == null || !date.isAfter(expireBefore)) {
+                    clearTempFile(day, maxAge);
+                }
+            }
+        } catch (IOException e) {
+            log.warn("遍历临时目录[{}]失败", yearDir, e);
+        }
+    }
+
+    /**
+     * 判断是否为年目录（4 位数字）
+     */
+    private boolean isYearDir(Path path) {
+        String name = path.getFileName().toString();
+        return name.length() == 4 && name.chars().allMatch(Character::isDigit) && Files.isDirectory(path);
+    }
+
+    /**
+     * 解析日期目录（年目录下的 MMdd）。无法解析时返回 null
+     */
+    private LocalDate parseDayDir(Path yearDir, Path day) {
+        String year = yearDir.getFileName().toString();
+        String md = day.getFileName().toString();
+        if (md.length() != 4 || !md.chars().allMatch(Character::isDigit)) {
+            return null;
+        }
+        try {
+            return LocalDate.of(Integer.parseInt(year), Integer.parseInt(md.substring(0, 2)), Integer.parseInt(md.substring(2)));
+        } catch (DateTimeException | NumberFormatException e) {
+            return null;
         }
     }
 
@@ -513,10 +565,10 @@ public class FileUploadServiceImpl implements FileUploadService {
 	 * 校验临时文件的有效性
 	 * @param md5Checked 最后一块上传完成时是否已校验通过（已校验则不再重复计算全量 MD5）
 	 */
-	private void checkTempFileMd5(String tempFileName, String businessId, String fileMd5, boolean md5Checked) {
+	private void checkTempFileMd5(String tempFileName, String tempSubDir, String businessId, String fileMd5, boolean md5Checked) {
 		// 1. 有效性校验
-		Path cfgFile = Path.of(String.format("%s/%s.cfg", this.tempDir, tempFileName));
-		Path tmpFile = Path.of(String.format("%s/%s.tmp", this.tempDir, tempFileName));
+		Path cfgFile = tempFile(tempSubDir, tempFileName, ".cfg");
+		Path tmpFile = tempFile(tempSubDir, tempFileName, ".tmp");
 		if (!Files.exists(tmpFile) || !Files.exists(cfgFile)) {
             throw new UoquoException(PlatformReturnCode.FILE_NOT_EXIST);
 		}
@@ -550,20 +602,20 @@ public class FileUploadServiceImpl implements FileUploadService {
 	 *   <li>2. 文件存在，返回未完成的块.</li>
 	 * </ul>
 	 */
-	private List<Integer> checkTempFile(String fileName, long fileLen, long partTotal) {
+	private List<Integer> checkTempFile(String uploadCode, String tempSubDir, long partTotal) {
 		// 1. 临时文件及其分片信息
-		Path cfgFile = Path.of(String.format("%s/%s.cfg", this.tempDir, fileName));
-		Path tmpFile = Path.of(String.format("%s/%s.tmp", this.tempDir, fileName));
+		Path cfgFile = tempFile(tempSubDir, uploadCode, ".cfg");
+		Path tmpFile = tempFile(tempSubDir, uploadCode, ".tmp");
 		try {
             ensureDirectory(cfgFile.getParent());
         } catch (IOException e) {
             log.warn("create directory [{}] error.", cfgFile.getParent(), e);
-            return this.getUnfinishedChunks(fileName, partTotal);
+            return this.getUnfinishedChunks(uploadCode, tempSubDir, partTotal);
         }
 		// 如果两个文件都存在，说明之前上传过，直接续传
 		// 如果有任一一个不存在，则说明是损坏文件，此时删除，重新创建
 		if (Files.exists(cfgFile) && Files.exists(tmpFile)) {
-			return this.getUnfinishedChunks(fileName, partTotal);
+			return this.getUnfinishedChunks(uploadCode, tempSubDir, partTotal);
 		}
         if (Files.exists(cfgFile)) {
 			deleteFile(cfgFile);
@@ -586,7 +638,7 @@ public class FileUploadServiceImpl implements FileUploadService {
 			log.warn("create blank file [{}] error.", cfgFile.toAbsolutePath().toString(), e);
 		}
         // 直接创建空白文件，避免一次性预分配完整文件产生额外磁盘占用
-		return this.getUnfinishedChunks(fileName, partTotal);
+		return this.getUnfinishedChunks(uploadCode, tempSubDir, partTotal);
 	}
 
 	/**
@@ -594,9 +646,9 @@ public class FileUploadServiceImpl implements FileUploadService {
 	 * 分块状态文件只有 partTotal 字节，一次性读取后在内存中判断，避免逐字节读取产生大量 NFS 请求。
 	 * 读取失败时视为全部未完成，避免误判为已上传完成。
 	 */
-	private List<Integer> getUnfinishedChunks(String fileName, long partTotal) {
+	private List<Integer> getUnfinishedChunks(String uploadCode, String tempSubDir, long partTotal) {
 		List<Integer> list = new ArrayList<>();
-		Path cfgFile = Path.of(String.format("%s/%s.cfg", this.tempDir, fileName));
+		Path cfgFile = tempFile(tempSubDir, uploadCode, ".cfg");
 		try {
 			byte[] status = Files.readAllBytes(cfgFile);
 			for (int i = 0; i < partTotal; i++) {
@@ -613,6 +665,23 @@ public class FileUploadServiceImpl implements FileUploadService {
 		}
 		return list;
 	}
+
+    /**
+     * 分块临时文件路径（不含扩展名时的基础路径为 临时目录[/日期子目录]/上传码）.<br>
+     * tempSubDir 为空时使用旧版扁平布局，兼容升级前已经开始的上传.
+     */
+    private Path tempFile(String tempSubDir, String uploadCode, String extension) {
+        Path dir = (tempSubDir == null) ? Path.of(this.tempDir) : Path.of(this.tempDir, tempSubDir);
+        return dir.resolve(uploadCode + extension);
+    }
+
+    /**
+     * 当天的日期子目录，格式 yyyy/MMdd，与文件存储路径的日期格式一致
+     */
+    private String todayDir() {
+        LocalDate today = LocalDate.now();
+        return String.format("%04d/%02d%02d", today.getYear(), today.getMonthValue(), today.getDayOfMonth());
+    }
 
     private Path resolveDataPath(String filePath) {
         String relativePath = filePath.replace('\\', '/');

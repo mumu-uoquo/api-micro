@@ -17,7 +17,7 @@ public final class CursorPageUtils {
     /**
      * 单页最大条数
      */
-    public static final int MAX_PAGE_SIZE = 1000;
+    public static final int MAX_PAGE_SIZE = 100;
 
     /**
      * 游标列（主表主键）

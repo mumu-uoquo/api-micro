@@ -31,6 +31,7 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.stereotype.Component;
+import org.springframework.util.AntPathMatcher;
 import org.springframework.web.server.ServerWebExchange;
 
 import reactor.core.publisher.Mono;
@@ -73,6 +74,15 @@ public class AuthorizeFilter implements GlobalFilter, Ordered {
     private String DEFAULT_LANGUAGE;
 
     private final GlobalPermissionMatcher permissionMatcher;
+
+    /**
+     * 网关本地配置的免登录路径（Ant 风格，如 /api/platform/swagger-ui/**），逗号分隔.
+     * 用于不经过应用层 @IgnoreAuth 登记的路径（如 swagger UI），默认为空，仅在需要时配置（建议只在调试环境开启）.
+     */
+    @Value("${app.gateway.anonymous-paths:}")
+    private List<String> anonymousPaths;
+
+    private final AntPathMatcher antPathMatcher = new AntPathMatcher();
 
     public AuthorizeFilter(GlobalPermissionMatcher permissionMatcher) {
         this.permissionMatcher = permissionMatcher;
@@ -147,8 +157,9 @@ public class AuthorizeFilter implements GlobalFilter, Ordered {
             }
         }
         // 2. 免登录校验（如登录、获取验证码、下载等接口）
-        // 完全由应用中标注的 @IgnoreAuth(all/login) 决定，各应用启动后会登记到 GLOBAL_PERMISSION
-        if (permissionMatcher.matches(path)) {
+        // 2.1 由应用中标注的 @IgnoreAuth(all/login) 决定，各应用启动后会登记到 GLOBAL_PERMISSION
+        // 2.2 由网关手动配置的路径（Ant风格），如swagger路径等
+        if (permissionMatcher.matches(path) || matchesAnonymousPath(path)) {
             log.debug("[{}]免登录接口.", path);
             return;
         }
@@ -205,6 +216,21 @@ public class AuthorizeFilter implements GlobalFilter, Ordered {
                 throw new ForbiddenException();
             }
         }
+    }
+
+    /**
+     * 是否命中网关配置的免登录路径（gateway.anonymous-paths）.
+     */
+    private boolean matchesAnonymousPath(String path) {
+        if (anonymousPaths == null) {
+            return false;
+        }
+        for (String pattern : anonymousPaths) {
+            if (StringUtil.notNull(pattern) && antPathMatcher.match(pattern.trim(), path)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

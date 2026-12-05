@@ -40,6 +40,12 @@ app:
     name : ${app.name}
     home : ${DIR_LOGS:./logs}
 
+  # ======================= 网关免登录路径 =======================
+  # 不经过应用层 @IgnoreAuth 登记的路径（如 swagger UI），Ant 风格，逗号分隔。默认为空，建议只在调试环境通过环境变量开启：
+  # GATEWAY_ANONYMOUS_PATHS=/**/swagger-ui.html,/**/swagger-ui/**,/**/v3/api-docs,/**/v3/api-docs/**,/**/webjars/**
+  gateway:
+    anonymous-paths: ${GATEWAY_ANONYMOUS_PATHS:}
+
 # ============= 应用配置 =============
 spring:
   application:

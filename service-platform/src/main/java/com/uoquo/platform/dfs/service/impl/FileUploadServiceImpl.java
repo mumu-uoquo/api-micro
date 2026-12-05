@@ -38,7 +38,6 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -80,7 +79,18 @@ public class FileUploadServiceImpl implements FileUploadService {
 	 * 写文件前只在首次遇到某个目录时执行创建，避免每次写入都发起目录创建或检查的元数据请求。
 	 * 目录可能被清理任务或其他实例删除，因此写入失败（NoSuchFileException）时会移除缓存并重试。
 	 */
-	private final Set<Path> knownDirs = ConcurrentHashMap.newKeySet();
+	/**
+	 * 目录缓存的最大条数
+	 */
+	private static final int KNOWN_DIR_MAX = 10000;
+
+	private final Map<Path, Boolean> knownDirs = Collections.synchronizedMap(new LinkedHashMap<Path, Boolean>(16, 0.75f, true) {
+		@Override
+		protected boolean removeEldestEntry(Map.Entry<Path, Boolean> eldest) {
+			// 超过上限时淘汰最久未使用的目录
+			return size() > KNOWN_DIR_MAX;
+		}
+	});
 
 	/**
 	 * 文件分块大小（默认5M）
@@ -621,11 +631,11 @@ public class FileUploadServiceImpl implements FileUploadService {
      * 确保目录存在。已确认存在的目录直接跳过，不再发起元数据请求.
      */
     private void ensureDirectory(Path dir) throws IOException {
-        if (knownDirs.contains(dir)) {
+        if (knownDirs.get(dir) != null) {
             return;
         }
         Files.createDirectories(dir);
-        knownDirs.add(dir);
+        knownDirs.put(dir, Boolean.TRUE);
     }
 
     /**
@@ -637,7 +647,7 @@ public class FileUploadServiceImpl implements FileUploadService {
         if (parent == null) {
             return action.run();
         }
-        if (knownDirs.contains(parent)) {
+        if (knownDirs.get(parent) != null) {
             try {
                 return action.run();
             } catch (NoSuchFileException e) {
@@ -645,7 +655,7 @@ public class FileUploadServiceImpl implements FileUploadService {
             }
         }
         Files.createDirectories(parent);
-        knownDirs.add(parent);
+        knownDirs.put(parent, Boolean.TRUE);
         return action.run();
     }
 

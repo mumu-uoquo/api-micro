@@ -54,6 +54,12 @@ public class UploadConfig implements Serializable {
      */
     private Long chunkTotal;
 
+    /**
+     * 临时文件的 MD5 是否已在最后一块上传完成时校验通过。
+     * 完成接口据此跳过重复的全量 MD5 计算；任何分块被重新写入时需重置为 false
+     */
+    private boolean md5Checked;
+
     public String getFileName() {
         return fileName;
     }
@@ -124,5 +130,13 @@ public class UploadConfig implements Serializable {
 
     public void setChunkTotal(Long chunkTotal) {
         this.chunkTotal = chunkTotal;
+    }
+
+    public boolean isMd5Checked() {
+        return md5Checked;
+    }
+
+    public void setMd5Checked(boolean md5Checked) {
+        this.md5Checked = md5Checked;
     }
 }

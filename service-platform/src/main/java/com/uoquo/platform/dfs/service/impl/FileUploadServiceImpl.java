@@ -32,10 +32,13 @@ import java.nio.channels.FileChannel;
 import java.nio.channels.ReadableByteChannel;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -71,6 +74,13 @@ public class FileUploadServiceImpl implements FileUploadService {
 	 */
 	@Value("${app.data-dir}")
 	private String dataDir;
+
+	/**
+	 * 本进程内已确认存在的目录。
+	 * 写文件前只在首次遇到某个目录时执行创建，避免每次写入都发起目录创建或检查的元数据请求。
+	 * 目录可能被清理任务或其他实例删除，因此写入失败（NoSuchFileException）时会移除缓存并重试。
+	 */
+	private final Set<Path> knownDirs = ConcurrentHashMap.newKeySet();
 
 	/**
 	 * 文件分块大小（默认5M）
@@ -131,6 +141,11 @@ public class FileUploadServiceImpl implements FileUploadService {
 		if (Files.size(tmpFile) < pos) {
 			throw new ParamErrorException("chunkIndex");
 		}
+		// 2.1 临时文件即将被改写，之前最后一块校验得到的 MD5 结果失效
+		if (config.isMd5Checked()) {
+			config.setMd5Checked(false);
+			RedisUtil.put(PlatformCacheKey.DFS_UPLOAD_PREFIX + uploadCode, config, CACHE_TIMEOUT);
+		}
 		// 3. 上传当前块数据
 		try (
 				FileChannel rafTmp = FileChannel.open(tmpFile, StandardOpenOption.READ, StandardOpenOption.WRITE);
@@ -184,6 +199,9 @@ public class FileUploadServiceImpl implements FileUploadService {
 			log.error("check file md5 error. {code={}, chunk={}, size={}, server_md5={}, config={}}", uploadCode, chunkIndex, chunkSize, md5, JsonUtil.serialize(config));
             throw new UoquoException(PlatformReturnCode.FILE_UPLOAD_BROKEN);
 		}
+		// 记录校验结果，完成接口可直接复用，不再对大文件重复计算 MD5
+		config.setMd5Checked(true);
+		RedisUtil.put(PlatformCacheKey.DFS_UPLOAD_PREFIX + uploadCode, config, CACHE_TIMEOUT);
 		log.info("check file md5 success. {code={}, chunk={}, size={}, config={}}", uploadCode, chunkIndex, chunkSize, JsonUtil.serialize(config));
 		return null;
 	}
@@ -197,7 +215,7 @@ public class FileUploadServiceImpl implements FileUploadService {
             throw new UoquoException(PlatformReturnCode.FILE_UPLOAD_INVALID);
         }
         try {
-            checkTempFileMd5(uploadCode, config.getBusinessId(), config.getFileMd5());
+            checkTempFileMd5(uploadCode, config.getBusinessId(), config.getFileMd5(), config.isMd5Checked());
         } catch (Exception e) {
             log.error("bid[{}] code[{}] check md5[{}] failed: {}", config.getBusinessId(), uploadCode, config.getFileMd5(), e.getMessage());
             throw e;
@@ -399,31 +417,6 @@ public class FileUploadServiceImpl implements FileUploadService {
     }
 
     /**
-     * 批量压缩
-     */
-    private void finishByBase64Zip(Path zipFile, List<String> uploadCodes) throws IOException {
-        try (ZipOutputStream zipOut = new ZipOutputStream(Files.newOutputStream(zipFile, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)))
-        {
-            for (String uploadCode : uploadCodes) {
-                UploadConfig config = RedisUtil.get(PlatformCacheKey.DFS_UPLOAD_PREFIX + uploadCode, UploadConfig.class);
-                if (config == null) {
-                    log.warn("上传码[{}]不存在", uploadCode);
-                    throw new UoquoException(PlatformReturnCode.FILE_UPLOAD_INVALID, uploadCode);
-                }
-                // 压缩文件
-                zipOut.putNextEntry(new ZipEntry(config.getFilePath()));
-                Path tmpFile = Path.of(this.tempDir + "/" + config.getTempPath());
-                Files.copy(tmpFile, zipOut);
-                zipOut.closeEntry();
-                log.info("上传[{}]的文件[{}]放入临时压缩包[{}]的[{}]完成.", uploadCode, tmpFile.toAbsolutePath().toString(), zipFile.toAbsolutePath().toString(), config.getFilePath());
-            }
-        } catch (Exception e) {
-            deleteFile(zipFile);
-            throw e;
-        }
-    }
-
-    /**
      * 单文件迁移
      */
     private UploadFileDto finishByBase64Move(String uploadCode) {
@@ -461,6 +454,8 @@ public class FileUploadServiceImpl implements FileUploadService {
 
     @Override
     public void clearTempFile() {
+        // 目录可能被删除，清理前先丢弃目录缓存
+        knownDirs.clear();
         long maxAge = 7 * 24 * 60 * 60 * 1000L;
         Path tempDir = Path.of(this.tempDir);
         if (!Files.isDirectory(tempDir)) {
@@ -480,7 +475,9 @@ public class FileUploadServiceImpl implements FileUploadService {
      */
     private void clearTempFile(Path file, long maxAge) {
         try {
-            if (Files.isDirectory(file)) {
+            // 每个条目只获取一次属性，避免对同一文件重复发起元数据请求
+            BasicFileAttributes attrs = Files.readAttributes(file, BasicFileAttributes.class);
+            if (attrs.isDirectory()) {
                 boolean empty = true;
                 try (DirectoryStream<Path> files = Files.newDirectoryStream(file)) {
                     for (Path child : files) {
@@ -492,7 +489,7 @@ public class FileUploadServiceImpl implements FileUploadService {
                     Files.deleteIfExists(file);
                 }
             } else {
-                long lastModified = Files.getLastModifiedTime(file).toMillis();
+                long lastModified = attrs.lastModifiedTime().toMillis();
                 if (lastModified < System.currentTimeMillis() - maxAge) {
                     Files.deleteIfExists(file);
                 }
@@ -504,15 +501,21 @@ public class FileUploadServiceImpl implements FileUploadService {
 
 	/**
 	 * 校验临时文件的有效性
+	 * @param md5Checked 最后一块上传完成时是否已校验通过（已校验则不再重复计算全量 MD5）
 	 */
-	private void checkTempFileMd5(String tempFileName, String businessId, String fileMd5) {
+	private void checkTempFileMd5(String tempFileName, String businessId, String fileMd5, boolean md5Checked) {
 		// 1. 有效性校验
 		Path cfgFile = Path.of(String.format("%s/%s.cfg", this.tempDir, tempFileName));
 		Path tmpFile = Path.of(String.format("%s/%s.tmp", this.tempDir, tempFileName));
 		if (!Files.exists(tmpFile) || !Files.exists(cfgFile)) {
             throw new UoquoException(PlatformReturnCode.FILE_NOT_EXIST);
 		}
-		// 2. 校验MD5（防止没有上传完，直接调用完成接口）
+		// 2. 已在最后一块上传完成时校验通过，且之后没有分块被重写，直接复用结果
+		if (md5Checked) {
+			log.debug("bid[{}] code[{}] md5 already checked, skip.", businessId, tempFileName);
+			return;
+		}
+		// 3. 校验MD5（防止没有上传完，直接调用完成接口）
         if (StringUtil.isNull(fileMd5)) {
             log.warn("bid[{}] code[{}] not cache md5, skip check.", businessId, tempFileName);
             return;
@@ -542,7 +545,7 @@ public class FileUploadServiceImpl implements FileUploadService {
 		Path cfgFile = Path.of(String.format("%s/%s.cfg", this.tempDir, fileName));
 		Path tmpFile = Path.of(String.format("%s/%s.tmp", this.tempDir, fileName));
 		try {
-            Files.createDirectories(cfgFile.getParent());
+            ensureDirectory(cfgFile.getParent());
         } catch (IOException e) {
             log.warn("create directory [{}] error.", cfgFile.getParent(), e);
             return this.getUnfinishedChunks(fileName, partTotal);
@@ -577,24 +580,26 @@ public class FileUploadServiceImpl implements FileUploadService {
 	}
 
 	/**
-	 * 获取未上传的文件块.
+	 * 获取未上传的文件块.<br>
+	 * 分块状态文件只有 partTotal 字节，一次性读取后在内存中判断，避免逐字节读取产生大量 NFS 请求。
+	 * 读取失败时视为全部未完成，避免误判为已上传完成。
 	 */
 	private List<Integer> getUnfinishedChunks(String fileName, long partTotal) {
 		List<Integer> list = new ArrayList<>();
 		Path cfgFile = Path.of(String.format("%s/%s.cfg", this.tempDir, fileName));
-		try (
-				FileChannel channel = FileChannel.open(cfgFile, StandardOpenOption.READ);
-		) {
-			ByteBuffer status = ByteBuffer.allocate(1);
+		try {
+			byte[] status = Files.readAllBytes(cfgFile);
 			for (int i = 0; i < partTotal; i++) {
-                status.clear();
-                int read = channel.read(status, i);
-				if (read != 1 || status.get(0) != Byte.MAX_VALUE) {
+				if (i >= status.length || status[i] != Byte.MAX_VALUE) {
 					list.add(i);
 				}
 			}
 		} catch (IOException e) {
 			log.warn("read file [{}] error.", cfgFile.toAbsolutePath().toString(), e);
+			list.clear();
+			for (int i = 0; i < partTotal; i++) {
+				list.add(i);
+			}
 		}
 		return list;
 	}
@@ -612,6 +617,43 @@ public class FileUploadServiceImpl implements FileUploadService {
         return candidate;
     }
 
+    /**
+     * 确保目录存在。已确认存在的目录直接跳过，不再发起元数据请求.
+     */
+    private void ensureDirectory(Path dir) throws IOException {
+        if (knownDirs.contains(dir)) {
+            return;
+        }
+        Files.createDirectories(dir);
+        knownDirs.add(dir);
+    }
+
+    /**
+     * 在父目录存在的前提下执行文件操作.<br>
+     * 父目录已缓存时直接操作；若操作时发现目录已被清理（{@link NoSuchFileException}），移除缓存后重建目录并重试一次。
+     */
+    private <T> T withParentDir(Path file, IoAction<T> action) throws IOException {
+        Path parent = file.getParent();
+        if (parent == null) {
+            return action.run();
+        }
+        if (knownDirs.contains(parent)) {
+            try {
+                return action.run();
+            } catch (NoSuchFileException e) {
+                knownDirs.remove(parent);
+            }
+        }
+        Files.createDirectories(parent);
+        knownDirs.add(parent);
+        return action.run();
+    }
+
+    @FunctionalInterface
+    private interface IoAction<T> {
+        T run() throws IOException;
+    }
+
     private void deleteFile(Path file) {
         try {
             Files.deleteIfExists(file);
@@ -621,20 +663,12 @@ public class FileUploadServiceImpl implements FileUploadService {
     }
 
     private void moveFile(Path source, Path target) throws IOException {
-        Path parent = target.getParent();
-        if (parent != null) {
-            Files.createDirectories(parent);
-        }
-        Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
+        withParentDir(target, () -> Files.move(source, target, StandardCopyOption.REPLACE_EXISTING));
     }
 
     private boolean writeFile(Path file, byte[] bytes) {
         try {
-            Path parent = file.getParent();
-            if (parent != null) {
-                Files.createDirectories(parent);
-            }
-            Files.write(file, bytes, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
+            withParentDir(file, () -> Files.write(file, bytes, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING));
             return true;
         } catch (IOException e) {
             log.error("写入文件[{}]失败", file, e);
@@ -656,5 +690,30 @@ public class FileUploadServiceImpl implements FileUploadService {
         }
         // 按自定义规则拼接文件路径
         return String.format("/%s/%s", DateUtil.toString(new Date(), "yyyy/MMdd"), fileName);
+    }
+
+    /**
+     * 批量压缩
+     */
+    private void finishByBase64Zip(Path zipFile, List<String> uploadCodes) throws IOException {
+        try (ZipOutputStream zipOut = new ZipOutputStream(Files.newOutputStream(zipFile, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)))
+        {
+            for (String uploadCode : uploadCodes) {
+                UploadConfig config = RedisUtil.get(PlatformCacheKey.DFS_UPLOAD_PREFIX + uploadCode, UploadConfig.class);
+                if (config == null) {
+                    log.warn("上传码[{}]不存在", uploadCode);
+                    throw new UoquoException(PlatformReturnCode.FILE_UPLOAD_INVALID, uploadCode);
+                }
+                // 压缩文件
+                zipOut.putNextEntry(new ZipEntry(config.getFilePath()));
+                Path tmpFile = Path.of(this.tempDir + "/" + config.getTempPath());
+                Files.copy(tmpFile, zipOut);
+                zipOut.closeEntry();
+                log.info("上传[{}]的文件[{}]放入临时压缩包[{}]的[{}]完成.", uploadCode, tmpFile.toAbsolutePath().toString(), zipFile.toAbsolutePath().toString(), config.getFilePath());
+            }
+        } catch (Exception e) {
+            deleteFile(zipFile);
+            throw e;
+        }
     }
 }

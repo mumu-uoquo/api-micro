@@ -1,5 +1,6 @@
 package com.uoquo.platform.logs.service.impl;
 
+import com.uoquo.platform.common.utils.CursorPageUtils;
 import com.uoquo.platform.logs.mapper.LogBusinessAccessMapper;
 import com.uoquo.platform.logs.mapper.LogBusinessChangeMapper;
 import com.uoquo.platform.logs.model.dto.LogBusinessAccessDto;
@@ -9,7 +10,6 @@ import com.uoquo.platform.logs.model.pojo.LogBusinessAccess;
 import com.uoquo.platform.logs.model.pojo.LogBusinessChange;
 import com.uoquo.platform.logs.service.LogsBusinessService;
 import com.uoquo.utils.StringUtil;
-import com.uoquo.web.mybatis.page.PageHelper;
 import com.uoquo.mybatis.page.PageList;
 import com.uoquo.mybatis.page.PageResult;
 import org.slf4j.Logger;
@@ -57,14 +57,14 @@ public class LogsBusinessServiceImpl implements LogsBusinessService {
             paramMap.put("operationTimeStart", param.getOperationTimeStart());
             paramMap.put("operationTimeEnd", param.getOperationTimeEnd() == null ? new Date() : param.getOperationTimeEnd());
         }
-        PageHelper.startPage(param.getPageNum(), param.getPageSize());
+        CursorPageUtils.startDescById(param);
         PageList<LogBusinessChange> list = (PageList<LogBusinessChange>) logBusinessChangeMapper.listBySearch(paramMap);
         // 对象转换
         List<LogBusinessChangeDto> resultList = new ArrayList<>();
         for (LogBusinessChange item : list.getResult()) {
             resultList.add(this.convert2Dto(item));
         }
-        return PageResult.of(list, resultList);
+        return PageResult.ofCursor(list, resultList, LogBusinessChangeDto::getId);
     }
 
     @Override
@@ -93,14 +93,14 @@ public class LogsBusinessServiceImpl implements LogsBusinessService {
             paramMap.put("operationTimeStart", param.getOperationTimeStart());
             paramMap.put("operationTimeEnd", param.getOperationTimeEnd() == null ? new Date() : param.getOperationTimeEnd());
         }
-        PageHelper.startPage(param.getPageNum(), param.getPageSize());
+        CursorPageUtils.startDescById(param);
         PageList<LogBusinessAccess> list = (PageList<LogBusinessAccess>) logBusinessAccessMapper.listBySearch(paramMap);
         // 对象转换
         List<LogBusinessAccessDto> resultList = new ArrayList<>();
         for (LogBusinessAccess item : list.getResult()) {
             resultList.add(this.convert2Dto(item));
         }
-        return PageResult.of(list, resultList);
+        return PageResult.ofCursor(list, resultList, LogBusinessAccessDto::getId);
     }
 
     private LogBusinessChangeDto convert2Dto(LogBusinessChange info) {

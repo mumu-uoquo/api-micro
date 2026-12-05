@@ -1,6 +1,7 @@
 package com.uoquo.platform.logs.service.impl;
 
 import com.uoquo.platform.common.exception.AccountReturnCode;
+import com.uoquo.platform.common.utils.CursorPageUtils;
 import com.uoquo.platform.common.utils.UserUtils;
 import com.uoquo.platform.institute.service.InstituteInfoService;
 import com.uoquo.platform.logs.mapper.LogUserLoginMapper;
@@ -19,7 +20,6 @@ import com.uoquo.utils.IDGenerator;
 import com.uoquo.utils.StringUtil;
 import com.uoquo.utils.json.JsonUtil;
 import com.uoquo.web.SystemReturnCode;
-import com.uoquo.web.mybatis.page.PageHelper;
 import com.uoquo.mybatis.page.PageList;
 import com.uoquo.mybatis.page.PageResult;
 import org.slf4j.Logger;
@@ -161,7 +161,7 @@ public class LogsAuthServiceImpl implements LogsAuthService {
             paramMap.put("loginTimeStart", param.getLoginTimeStart());
             paramMap.put("loginTimeEnd", param.getLoginTimeEnd() == null ? new Date() : param.getLoginTimeEnd());
         }
-        PageHelper.startPage(param.getPageNum(), param.getPageSize());
+        CursorPageUtils.startDescById(param);
         PageList<LogUserLogin> list = (PageList<LogUserLogin>) logUserLoginMapper.listBySearch(paramMap);
         // 批量查询机构名称
         Map<String, String> instituteNames = instituteInfoService.mapNameByIds(
@@ -173,7 +173,7 @@ public class LogsAuthServiceImpl implements LogsAuthService {
             dto.setInstituteName(instituteNames.get(item.getInstituteId()));
             resultList.add(dto);
         }
-        return PageResult.of(list, resultList);
+        return PageResult.ofCursor(list, resultList, LogUserLoginDto::getId);
     }
 
     @Override

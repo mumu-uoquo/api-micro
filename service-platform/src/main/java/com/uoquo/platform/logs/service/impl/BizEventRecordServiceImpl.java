@@ -2,6 +2,7 @@ package com.uoquo.platform.logs.service.impl;
 
 import com.uoquo.cloud.events.RemoteEvent;
 import com.uoquo.platform.common.exception.PlatformReturnCode;
+import com.uoquo.platform.common.utils.CursorPageUtils;
 import com.uoquo.platform.common.utils.UserUtils;
 import com.uoquo.platform.institute.service.InstituteInfoService;
 import com.uoquo.platform.logs.mapper.BizEventRecordMapper;
@@ -24,7 +25,6 @@ import com.uoquo.web.events.UoquoEventPublisher;
 import com.uoquo.web.events.deserializer.DataTypeResolver;
 import com.uoquo.web.exception.ResourceNotFoundException;
 import com.uoquo.web.exception.UoquoException;
-import com.uoquo.web.mybatis.page.PageHelper;
 import com.uoquo.mybatis.page.PageList;
 import com.uoquo.mybatis.page.PageResult;
 import org.slf4j.Logger;
@@ -203,7 +203,7 @@ public class BizEventRecordServiceImpl implements BizEventRecordService {
             paramMap.put("operationTimeEnd", param.getOperationTimeEnd() == null ? new Date() : param.getOperationTimeEnd());
         }
         // 分页查询
-        PageHelper.startPage(param.getPageNum(), param.getPageSize());
+        CursorPageUtils.startDescById(param);
         PageList<BizEventRecord> list = (PageList<BizEventRecord>) bizEventRecordMapper.listBySearch(paramMap);
         // 批量查询机构名称
         List<String> instituteIds = new ArrayList<>();
@@ -223,7 +223,7 @@ public class BizEventRecordServiceImpl implements BizEventRecordService {
             dto.setOperatorInstituteName(instituteNames.get(item.getOperatorInstituteId()));
             resultList.add(dto);
         }
-        return PageResult.of(list, resultList);
+        return PageResult.ofCursor(list, resultList, BizEventRecordDto::getId);
     }
 
     @Override

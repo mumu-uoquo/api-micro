@@ -42,6 +42,8 @@ import com.uoquo.web.exception.ResourceNotFoundException;
 import com.uoquo.web.exception.UoquoException;
 import com.uoquo.utils.spring.RedisUtil;
 import com.uoquo.web.mybatis.page.PageHelper;
+import com.uoquo.mybatis.page.CursorDirection;
+import com.uoquo.mybatis.page.SortOrder;
 import com.uoquo.mybatis.page.PageList;
 import com.uoquo.mybatis.page.PageResult;
 import org.slf4j.Logger;
@@ -448,19 +450,11 @@ public class UserInfoServiceImpl implements UserInfoService {
             return PageResult.empty();
         }
         // 2. 执行查询
-        PageList<UserInfoDto> userList;
-        if (param.getAfterId() != null) {
-            // 游标模式：Mapper 只拼接游标条件（id > afterId）和 ORDER BY，分页语句由 PageHelper 统一生成；不统计总数
-            paramMap.put("afterId", param.getAfterId());
-            int size = Math.max(1, Math.min(param.getPageSize(), 1000));
-            PageHelper.startCursor(size);
-            userList = (PageList<UserInfoDto>) userInfoMapper.selectBySimple(paramMap);
-        } else {
-            // 默认按常规分页查询
-            PageHelper.startPage(param.getPageNum(), param.getPageSize(), false);
-            userList = (PageList<UserInfoDto>) userInfoMapper.selectBySimple(paramMap);
-        }
-        return PageResult.ofCursor(userList, UserInfoDto::getId);
+        // 游标分页（注入模式）：游标条件、ORDER BY、LIMIT 由插件生成，SQL 中不写排序与分页
+        int size = Math.max(1, Math.min(param.getPageSize(), 1000));
+        PageHelper.startCursor(size, SortOrder.ASC, CursorDirection.NEXT, param.getAfterId(), "u.id");
+        PageList<UserInfoDto> page = (PageList<UserInfoDto>) userInfoMapper.selectBySimple(paramMap);
+        return PageResult.ofCursor(page, UserInfoDto::getId);
     }
 
     @Override

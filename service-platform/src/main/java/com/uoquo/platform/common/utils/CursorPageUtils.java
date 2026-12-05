@@ -36,7 +36,7 @@ public final class CursorPageUtils {
         String next = param.getNextCursor();
         String prev = param.getPrevCursor();
         // 同时传入时优先 nextCursor，与 PageRequest 的约定一致
-        if (next == null && StringUtil.notNull(prev)) {
+        if (StringUtil.isNull(next) && StringUtil.notNull(prev)) {
             PageHelper.startCursor(size, SortOrder.DESC, CursorDirection.PREV, prev, ID_COLUMN);
         } else {
             PageHelper.startCursor(size, SortOrder.DESC, CursorDirection.NEXT, next, ID_COLUMN);

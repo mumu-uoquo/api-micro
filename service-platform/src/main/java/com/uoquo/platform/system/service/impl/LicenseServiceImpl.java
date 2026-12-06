@@ -38,6 +38,7 @@ import com.uoquo.utils.IDGenerator;
 import com.uoquo.utils.StringUtil;
 import com.uoquo.utils.crypto.License;
 import com.uoquo.utils.json.JsonUtil;
+import com.uoquo.web.exception.SystemErrorException;
 import com.uoquo.web.mybatis.page.PageHelper;
 
 @Service
@@ -96,9 +97,11 @@ public class LicenseServiceImpl implements LicenseService {
             licenseInfo.setMachineCode(null);
             licenseInfo.setActivationCode(null);
             record.setLicenseInfo(JsonUtil.serialize(licenseInfo));
-            
-            record.setIsCurrent(true);
-            record.setImportResult(true);
+            // 校验机器序号与授权信息中的序号
+            String serialNo = sysSettingService.getValueByCode(SettingsCode.SERIAL_NUMBER);
+            if (serialNo == null || !serialNo.equals(licenseInfo.getSerialNo())) {
+                throw new SystemErrorException("授权序列号与系统序列号不一致");
+            }
         } catch (Exception e) {
             logger.error("导入 license 失败", e);
             saveFailRecord(record, e);
@@ -112,6 +115,8 @@ public class LicenseServiceImpl implements LicenseService {
         try {
             // 将之前的记录标记为非当前
             licenseRecordMapper.clearAllCurrent();
+            record.setIsCurrent(true);
+            record.setImportResult(true);
             licenseRecordMapper.insert(record);
             License.save(param.getLicense());
             transactionManager.commit(txStatus);

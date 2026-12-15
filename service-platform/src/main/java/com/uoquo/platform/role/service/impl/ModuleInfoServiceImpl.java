@@ -16,6 +16,7 @@ import com.uoquo.platform.role.model.pojo.ModuleParam;
 import com.uoquo.platform.role.model.pojo.ModuleResource;
 import com.uoquo.platform.role.model.pojo.RoleModule;
 import com.uoquo.platform.role.service.ModuleInfoService;
+import com.uoquo.platform.system.service.LicenseService;
 import com.uoquo.utils.CurrentUser;
 import com.uoquo.utils.IDGenerator;
 import com.uoquo.utils.StringUtil;
@@ -53,6 +54,9 @@ public class ModuleInfoServiceImpl implements ModuleInfoService {
 
     @Autowired
     private UoquoEventPublisher eventPublisher;
+
+    @Autowired
+    private LicenseService licenseService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -285,6 +289,10 @@ public class ModuleInfoServiceImpl implements ModuleInfoService {
     public List<ModuleTreeDto> listModuleTreeByRoleId(String roleId, String parentId) {
         // 查询指定角色的模块信息
         List<ModuleInfo> list = moduleInfoMapper.listByRoleId(roleId);
+        // 仅保留授权文件 menuIds 中包含的模块
+        List<String> moduleIds = list.stream().map(ModuleInfo::getId).collect(Collectors.toList());
+        Set<String> licensedModuleIds = new HashSet<>(licenseService.intersectMenuIds(moduleIds));
+        list = list.stream().filter(info -> licensedModuleIds.contains(info.getId())).collect(Collectors.toList());
         // 转换为树形结构
         return convertModuleList2Tree(parentId, list);
     }

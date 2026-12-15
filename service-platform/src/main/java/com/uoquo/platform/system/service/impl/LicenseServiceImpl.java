@@ -6,8 +6,10 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
@@ -192,12 +194,7 @@ public class LicenseServiceImpl implements LicenseService {
     public LicenseInfoDto getLicenseInfo() {
         LicenseInfoDto dto = new LicenseInfoDto();
         // 1. 授权文件信息
-        LicenseInfoParam licenseInfo = null;
-        try {
-            licenseInfo = License.load(LicenseInfoParam.class);
-        } catch (Exception e) {
-            logger.warn("加载许可证信息失败: {}", e.getMessage());
-        }
+        LicenseInfoParam licenseInfo = this.loadLicenseInfo();
         if (licenseInfo == null) {
             return dto;
         }
@@ -216,6 +213,39 @@ public class LicenseServiceImpl implements LicenseService {
         dto.setValidFrom(record.getValidFrom());
         dto.setValidExpire(record.getValidExpire());
         return dto;
+    }
+
+    @Override
+    public List<String> intersectMenuIds(List<String> menuIds) {
+        if (menuIds == null || menuIds.isEmpty()) {
+            return new ArrayList<>();
+        }
+        LicenseInfoParam licenseInfo = this.loadLicenseInfo();
+        if (licenseInfo == null) {
+            // 没有授权文件时，全部返回，防止初始化时看不到任何菜单
+            return menuIds;
+        } else if (licenseInfo.getMenuIds() == null || licenseInfo.getMenuIds().isEmpty()) {
+            // 有授权文件，但无任何功能授权，直接返回空
+            return new ArrayList<>();
+        }
+        // 按授权文件过滤
+        Set<String> allowedMenuIds = new HashSet<>(licenseInfo.getMenuIds());
+        return menuIds.stream()
+                .filter(allowedMenuIds::contains)
+                .distinct()
+                .collect(Collectors.toList());
+    }
+
+    /**
+     * 加载授权文件信息，失败时仅记录日志并返回 null
+     */
+    private LicenseInfoParam loadLicenseInfo() {
+        try {
+            return License.load(LicenseInfoParam.class);
+        } catch (Exception e) {
+            logger.warn("加载许可证信息失败: {}", e.getMessage());
+            return null;
+        }
     }
 
     /**

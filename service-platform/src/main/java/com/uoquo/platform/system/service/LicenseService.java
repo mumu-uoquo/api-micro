@@ -6,6 +6,8 @@ import com.uoquo.platform.system.model.dto.LicenseRecordDto;
 import com.uoquo.platform.system.model.param.LicenseImportParam;
 import com.uoquo.platform.system.model.param.LicenseRecordPageParam;
 
+import java.util.List;
+
 /**
  * License 相关服务
  */
@@ -39,4 +41,12 @@ public interface LicenseService {
      * @return 授权详情，未导入过授权时返回空对象
      */
     LicenseInfoDto getLicenseInfo();
+
+    /**
+     * 计算传入菜单ID与授权文件 menuIds 的交集
+     *
+     * @param menuIds 待过滤的菜单ID列表
+     * @return 授权文件中包含的菜单ID，保持传入顺序并去重；无授权信息时返回空列表
+     */
+    List<String> intersectMenuIds(List<String> menuIds);
 }

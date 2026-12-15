@@ -25,6 +25,7 @@ import com.uoquo.mybatis.page.PageResult;
 import com.uoquo.platform.common.SettingsCode;
 import com.uoquo.platform.system.mapper.LicenseRecordMapper;
 import com.uoquo.platform.system.model.dto.LicenseInfoDto;
+import com.uoquo.platform.system.model.dto.LicenseModuleDto;
 import com.uoquo.platform.system.model.dto.LicenseRecordDto;
 import com.uoquo.platform.system.model.param.LicenseImportParam;
 import com.uoquo.platform.system.model.param.LicenseInfoParam;
@@ -198,6 +199,8 @@ public class LicenseServiceImpl implements LicenseService {
         }
         dto.setSerialNo(licenseInfo.getSerialNo());
         dto.setOwner(licenseInfo.getAppName());
+        // 授权模块树
+        dto.setModules(convertModules(licenseInfo.getModules(), ""));
         // 2. 最新导入记录
         LicenseRecord record = licenseRecordMapper.selectLatestCurrent();
         if (record == null) {
@@ -206,9 +209,30 @@ public class LicenseServiceImpl implements LicenseService {
         // 授权时间：导入时间
         dto.setAuthorizedTime(record.getCreateTime());
         // 过期时间：授权结束日期
-        dto.setExpireTime(record.getValidExpire());
         dto.setValidFrom(record.getValidFrom());
         dto.setValidExpire(record.getValidExpire());
         return dto;
+    }
+
+    /**
+     * 授权模块树转换：LicenseInfoParam.modules → LicenseInfoDto.modules
+     */
+    private List<LicenseModuleDto> convertModules(List<License.LicenseInfoModule> modules, String parentId) {
+        List<LicenseModuleDto> result = new ArrayList<>();
+        if (modules == null || modules.isEmpty()) {
+            return result;
+        }
+        for (License.LicenseInfoModule module : modules) {
+            if (module == null) {
+                continue;
+            }
+            LicenseModuleDto item = new LicenseModuleDto();
+            item.setId(module.getId());
+            item.setParentId(parentId == null ? "" : parentId);
+            item.setModuleName(module.getModuleName());
+            item.setChildren(convertModules(module.getChildren(), module.getId()));
+            result.add(item);
+        }
+        return result;
     }
 }

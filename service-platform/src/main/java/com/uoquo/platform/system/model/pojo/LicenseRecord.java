@@ -36,7 +36,7 @@ public class LicenseRecord {
     /**
      * Column: serial_no
      * Type: VARCHAR(64)
-     * Remark: 序列号
+     * Remark: 授权标识
      */
     private String serialNo;
 

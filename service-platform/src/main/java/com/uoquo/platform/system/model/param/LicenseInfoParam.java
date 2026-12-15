@@ -8,19 +8,8 @@ import com.uoquo.utils.crypto.License;
  */
 public class LicenseInfoParam extends License.LicenseInfo {
 
-    /** 授权模块列表（JSON 字符串） */
-    private String allowedModules;
-
     /** 其他授权参数（JSON 字符串） */
     private String allowedExtra;
-
-    public String getAllowedModules() {
-        return allowedModules;
-    }
-
-    public void setAllowedModules(String allowedModules) {
-        this.allowedModules = allowedModules;
-    }
 
     public String getAllowedExtra() {
         return allowedExtra;

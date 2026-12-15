@@ -19,7 +19,7 @@ public class LicenseRecordDto {
     @Schema(description = "系统版本")
     private String systemVersion;
 
-    @Schema(description = "序列号")
+    @Schema(description = "授权标识")
     private String serialNo;
 
     @Schema(description = "激活码")

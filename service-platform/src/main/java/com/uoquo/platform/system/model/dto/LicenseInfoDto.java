@@ -1,6 +1,7 @@
 package com.uoquo.platform.system.model.dto;
 
 import java.util.Date;
+import java.util.List;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 
@@ -11,7 +12,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 @Schema(description = "授权详情")
 public class LicenseInfoDto {
 
-    @Schema(description = "序列号")
+    @Schema(description = "授权标识")
     private String serialNo;
 
     @Schema(description = "拥有人")
@@ -19,9 +20,6 @@ public class LicenseInfoDto {
 
     @Schema(description = "授权时间")
     private Date authorizedTime;
-
-    @Schema(description = "过期时间，NULL 表示永久有效")
-    private Date expireTime;
 
     @Schema(description = "授权开始日期")
     private Date validFrom;
@@ -31,6 +29,9 @@ public class LicenseInfoDto {
 
     @Schema(description = "系统版本")
     private String systemVersion;
+
+    @Schema(description = "授权模块树（含下级）")
+    private List<LicenseModuleDto> modules;
 
     public String getSerialNo() {
         return serialNo;
@@ -56,14 +57,6 @@ public class LicenseInfoDto {
         this.authorizedTime = authorizedTime;
     }
 
-    public Date getExpireTime() {
-        return expireTime;
-    }
-
-    public void setExpireTime(Date expireTime) {
-        this.expireTime = expireTime;
-    }
-
     public Date getValidFrom() {
         return validFrom;
     }
@@ -86,5 +79,13 @@ public class LicenseInfoDto {
 
     public void setSystemVersion(String systemVersion) {
         this.systemVersion = systemVersion;
+    }
+
+    public List<LicenseModuleDto> getModules() {
+        return modules;
+    }
+
+    public void setModules(List<LicenseModuleDto> modules) {
+        this.modules = modules;
     }
 }

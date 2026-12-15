@@ -41,6 +41,7 @@ import com.uoquo.utils.IDGenerator;
 import com.uoquo.utils.StringUtil;
 import com.uoquo.utils.crypto.License;
 import com.uoquo.utils.json.JsonUtil;
+import com.uoquo.web.exception.AbstractBaseException;
 import com.uoquo.web.exception.SystemErrorException;
 import com.uoquo.web.mybatis.page.PageHelper;
 
@@ -111,7 +112,11 @@ public class LicenseServiceImpl implements LicenseService {
             record.setLicenseInfo(JsonUtil.serialize(licenseInfo));
         } catch (Exception e) {
             saveFailRecord(record, e);
-            throw new RuntimeException("保存 license 失败：" + e.getMessage(), e);
+            if (e instanceof AbstractBaseException) {
+                throw (AbstractBaseException) e;
+            } else {
+                throw new SystemErrorException("保存 license 失败：" + e.getMessage(), e);
+            }
         }
 
         // 2. 保存授权内容
@@ -131,7 +136,11 @@ public class LicenseServiceImpl implements LicenseService {
                 transactionManager.rollback(txStatus);
             }
             saveFailRecord(record, e);
-            throw new RuntimeException("保存 license 失败：" + e.getMessage(), e);
+            if (e instanceof AbstractBaseException) {
+                throw (AbstractBaseException) e;
+            } else {
+                throw new SystemErrorException("保存 license 失败：" + e.getMessage(), e);
+            }
         }
     }
 

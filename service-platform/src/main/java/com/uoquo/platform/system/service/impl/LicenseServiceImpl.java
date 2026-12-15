@@ -106,10 +106,10 @@ public class LicenseServiceImpl implements LicenseService {
             // 校验机器序号与授权信息中的序号
             String serialNo = sysSettingService.getValueByCode(SettingsCode.SERIAL_NUMBER);
             if (serialNo == null || !serialNo.equals(licenseInfo.getSerialNo())) {
+                logger.debug("授权序列号[{}]与系统序列号[{}]不一致", licenseInfo.getSerialNo(), serialNo);
                 throw new SystemErrorException("授权序列号与系统序列号不一致");
             }
         } catch (Exception e) {
-            logger.error("导入 license 失败", e);
             saveFailRecord(record, e);
             throw new RuntimeException("保存 license 失败：" + e.getMessage(), e);
         }
@@ -130,7 +130,6 @@ public class LicenseServiceImpl implements LicenseService {
             if (!txStatus.isCompleted()) {
                 transactionManager.rollback(txStatus);
             }
-            logger.error("导入 license 入库失败", e);
             saveFailRecord(record, e);
             throw new RuntimeException("保存 license 失败：" + e.getMessage(), e);
         }

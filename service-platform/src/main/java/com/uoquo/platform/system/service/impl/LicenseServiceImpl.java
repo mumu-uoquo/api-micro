@@ -97,18 +97,18 @@ public class LicenseServiceImpl implements LicenseService {
             }
             // 授权结束日期：expiryDate 为 yyyyMMdd，null 表示永久有效
             record.setValidExpire(parseExpiryDate(licenseInfo.getExpiryDate()));
-            // 授权快照：序列号、激活码已单独入库，机器码、授权菜单属于敏感信息，快照中均不保留
-            licenseInfo.setSerialNo(null);
-            licenseInfo.setActivationCode(null);
-            licenseInfo.setMachineCode(null);
-            licenseInfo.setMenuIds(null);
-            record.setLicenseInfo(JsonUtil.serialize(licenseInfo));
             // 校验机器序号与授权信息中的序号
             String serialNo = sysSettingService.getValueByCode(SettingsCode.SERIAL_NUMBER);
             if (serialNo == null || !serialNo.equals(licenseInfo.getSerialNo())) {
                 logger.debug("授权序列号[{}]与系统序列号[{}]不一致", licenseInfo.getSerialNo(), serialNo);
                 throw new SystemErrorException("授权序列号与系统序列号不一致");
             }
+            // 授权快照：序列号、激活码已单独入库，机器码、授权菜单属于敏感信息，快照中均不保留
+            licenseInfo.setSerialNo(null);
+            licenseInfo.setActivationCode(null);
+            licenseInfo.setMachineCode(null);
+            licenseInfo.setMenuIds(null);
+            record.setLicenseInfo(JsonUtil.serialize(licenseInfo));
         } catch (Exception e) {
             saveFailRecord(record, e);
             throw new RuntimeException("保存 license 失败：" + e.getMessage(), e);

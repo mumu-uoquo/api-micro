@@ -87,16 +87,19 @@ public class LicenseServiceImpl implements LicenseService {
             record.setSerialNo(licenseInfo.getSerialNo());
             // 激活码：取授权内容中的激活码（而非授权密文），由 MyBatis @SensitiveField 拦截器在 insert 时自动 AES 加密
             record.setActivationCode(licenseInfo.getActivationCode());
+            // 授权模块：单独序列化入库，便于列表查询直接返回模块树
+            record.setAllowedModules(JsonUtil.serialize(licenseInfo.getModules()));
             // 授权开始日期：颁发时 timestamp 即授权开始时间
             if (licenseInfo.getTimestamp() != null) {
                 record.setValidFrom(new Date(licenseInfo.getTimestamp()));
             }
             // 授权结束日期：expiryDate 为 yyyyMMdd，null 表示永久有效
             record.setValidExpire(parseExpiryDate(licenseInfo.getExpiryDate()));
-            // 授权快照：序列号、激活码已单独入库，机器码属于敏感信息，快照中均不保留
+            // 授权快照：序列号、激活码已单独入库，机器码、授权菜单属于敏感信息，快照中均不保留
             licenseInfo.setSerialNo(null);
-            licenseInfo.setMachineCode(null);
             licenseInfo.setActivationCode(null);
+            licenseInfo.setMachineCode(null);
+            licenseInfo.setMenuIds(null);
             record.setLicenseInfo(JsonUtil.serialize(licenseInfo));
             // 校验机器序号与授权信息中的序号
             String serialNo = sysSettingService.getValueByCode(SettingsCode.SERIAL_NUMBER);
@@ -179,6 +182,7 @@ public class LicenseServiceImpl implements LicenseService {
             LicenseRecordDto dto = new LicenseRecordDto();
             BeanUtils.copyProperties(record, dto);
             dto.setCreateUserName(userNames.get(record.getCreateUser()));
+            dto.setModules(parseAllowedModules(record.getAllowedModules()));
             dtoList.add(dto);
         }
         return PageResult.of(list, dtoList);
@@ -234,5 +238,21 @@ public class LicenseServiceImpl implements LicenseService {
             result.add(item);
         }
         return result;
+    }
+
+    /**
+     * 将 allowed_modules（JSON）反序列化并转换为授权模块树
+     */
+    private List<LicenseModuleDto> parseAllowedModules(String allowedModules) {
+        if (StringUtil.isNull(allowedModules)) {
+            return new ArrayList<>();
+        }
+        try {
+            List<License.LicenseInfoModule> modules = JsonUtil.deserializeAsList(allowedModules, License.LicenseInfoModule.class);
+            return convertModules(modules, "");
+        } catch (Exception e) {
+            logger.warn("解析授权模块失败: {}", e.getMessage());
+            return new ArrayList<>();
+        }
     }
 }

@@ -49,6 +49,13 @@ public class LicenseRecord {
     private String activationCode;
 
     /**
+     * Column: allowed_modules
+     * Type: JSON
+     * Remark: 授权模块
+     */
+    private String allowedModules;
+
+    /**
      * Column: valid_from
      * Type: DATE
      * Remark: 授权开始日期
@@ -142,6 +149,14 @@ public class LicenseRecord {
 
     public void setActivationCode(String activationCode) {
         this.activationCode = activationCode == null ? null : activationCode.trim();
+    }
+
+    public String getAllowedModules() {
+        return allowedModules;
+    }
+
+    public void setAllowedModules(String allowedModules) {
+        this.allowedModules = allowedModules;
     }
 
     public Date getValidFrom() {

@@ -8,6 +8,7 @@
     <result column="system_version" jdbcType="VARCHAR" property="systemVersion" />
     <result column="serial_no" jdbcType="VARCHAR" property="serialNo" />
     <result column="activation_code" jdbcType="VARCHAR" property="activationCode" />
+    <result column="allowed_modules" jdbcType="VARCHAR" property="allowedModules" />
     <result column="valid_from" jdbcType="DATE" property="validFrom" />
     <result column="valid_expire" jdbcType="DATE" property="validExpire" />
     <result column="create_user" jdbcType="VARCHAR" property="createUser" />
@@ -35,19 +36,20 @@
   </resultMap>
 
   <sql id="Base_Column_List">
-    id, license_info, system_version, serial_no, activation_code,
+    id, license_info, system_version, serial_no, activation_code, allowed_modules,
     valid_from, valid_expire, create_user, create_time,
     is_current, import_result, fail_reason, description
   </sql>
 
   <insert id="insert" parameterType="com.uoquo.platform.system.model.pojo.LicenseRecord">
     INSERT INTO sys_license_record (
-      id, license_info, system_version, serial_no, activation_code,
+      id, license_info, system_version, serial_no, activation_code, allowed_modules,
       valid_from, valid_expire, create_user, create_time,
       is_current, import_result, fail_reason, description)
     VALUES (
       #{id,jdbcType=VARCHAR}, #{licenseInfo,jdbcType=VARCHAR},
       #{systemVersion,jdbcType=VARCHAR}, #{serialNo,jdbcType=VARCHAR}, #{activationCode,jdbcType=VARCHAR},
+      #{allowedModules,jdbcType=VARCHAR},
       #{validFrom,jdbcType=DATE}, #{validExpire,jdbcType=DATE},
       #{createUser,jdbcType=VARCHAR}, #{createTime,jdbcType=TIMESTAMP},
       #{isCurrent,jdbcType=BOOLEAN}, #{importResult,jdbcType=BOOLEAN},

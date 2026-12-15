@@ -1,6 +1,7 @@
 package com.uoquo.platform.system.model.dto;
 
 import java.util.Date;
+import java.util.List;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 
@@ -24,6 +25,9 @@ public class LicenseRecordDto {
 
     @Schema(description = "激活码")
     private String activationCode;
+
+    @Schema(description = "授权模块")
+    private List<LicenseModuleDto> modules;
 
     @Schema(description = "授权开始日期")
     private Date validFrom;
@@ -90,6 +94,14 @@ public class LicenseRecordDto {
 
     public void setActivationCode(String activationCode) {
         this.activationCode = activationCode;
+    }
+
+    public List<LicenseModuleDto> getModules() {
+        return modules;
+    }
+
+    public void setModules(List<LicenseModuleDto> modules) {
+        this.modules = modules;
     }
 
     public Date getValidFrom() {
